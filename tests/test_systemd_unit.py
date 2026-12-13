@@ -16,6 +16,11 @@ import configparser
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
+from structlog.testing import CapturingLogger
+
+from ulanzi_linux.infrastructure.hid_transport import DeviceNotFoundError, DeviceOpenError
+from ulanzi_linux.interface import cli as cli_module
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UNIT_PATH = REPO_ROOT / "systemd" / "ulanzi-linux.service"
@@ -83,6 +88,51 @@ def test_service_environment_has_unbuffered_python(
 ) -> None:
     env = unit.get("Service", "Environment")
     assert "PYTHONUNBUFFERED=1" in env
+
+
+def test_service_startup_retries_cannot_hit_start_limit(unit: configparser.ConfigParser) -> None:
+    env = dict(item.split("=", 1) for item in unit.get("Service", "Environment").split())
+    attempts = int(env["ULANZI_DEVICE_OPEN_ATTEMPTS"])
+    seconds_between_starts = (
+        (attempts - 1) * cli_module._DEVICE_OPEN_RETRY_INTERVAL_S
+        + unit.getint("Service", "RestartSec")
+    )
+    assert seconds_between_starts * unit.getint("Unit", "StartLimitBurst") > unit.getint(
+        "Unit", "StartLimitIntervalSec"
+    )
+
+
+@pytest.mark.parametrize(
+    ("error_type", "retry_event"),
+    [
+        (DeviceNotFoundError, "daemon_device_not_found_retrying"),
+        (DeviceOpenError, "daemon_device_open_failed_retrying"),
+    ],
+)
+def test_service_daemon_exits_after_failed_opens(
+    monkeypatch: pytest.MonkeyPatch, error_type: type[Exception], retry_event: str
+) -> None:
+    attempts = 0
+
+    def open_device() -> None:
+        nonlocal attempts
+        attempts += 1
+        raise error_type("test HID failure")
+
+    monkeypatch.setattr(cli_module.DeckService, "open_default", open_device)
+    monkeypatch.setattr(cli_module, "load_deck_config", lambda _: None)
+    monkeypatch.setattr(cli_module, "_DEVICE_OPEN_RETRY_INTERVAL_S", 0)
+    logger = CapturingLogger()
+    monkeypatch.setattr(cli_module, "logger", logger)
+    result = CliRunner().invoke(
+        cli_module.cli,
+        ["--json-logs", "daemon", str(UNIT_PATH)],
+        env={"ULANZI_DEVICE_OPEN_ATTEMPTS": "3"},
+    )
+
+    assert result.exit_code == 1, result.output
+    assert attempts == 3
+    assert [call.args[0] for call in logger.calls] == [retry_event, "daemon_device_open_exhausted"]
 
 
 def test_install_wanted_by_default_target(

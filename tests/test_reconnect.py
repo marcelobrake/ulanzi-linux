@@ -10,6 +10,10 @@ import pytest
 from ulanzi_linux.domain.button_config import ButtonConfig
 from ulanzi_linux.domain.commands import IncomingCommand, OutgoingCommand, SmallWindowMode
 from ulanzi_linux.domain.events import ButtonEvent
+from ulanzi_linux.infrastructure.hid_transport import (
+    DeviceNotFoundError,
+    TransportReconnectExhaustedError,
+)
 from ulanzi_linux.infrastructure.packet import PACKET_SIZE
 from ulanzi_linux.infrastructure.ulanzi_d200 import UlanziD200Device
 
@@ -18,7 +22,7 @@ class FakeTransport:
     def __init__(
         self,
         *,
-        read_results: list[bytes | None | Exception] | None = None,
+        read_results: list[bytes | Exception | None] | None = None,
         write_failures: int = 0,
     ) -> None:
         self.read_results = list(read_results or [])
@@ -246,6 +250,8 @@ async def test_read_loop_reconnects_and_resumes_events() -> None:
     def factory() -> FakeTransport:
         nonlocal factory_calls
         factory_calls += 1
+        if factory_calls == 1:
+            raise DeviceNotFoundError("USB device is still disconnected")
         return second
 
     device = UlanziD200Device(
@@ -264,7 +270,26 @@ async def test_read_loop_reconnects_and_resumes_events() -> None:
     event = await asyncio.wait_for(next_event(), timeout=0.5)
     await device.close()
 
-    assert factory_calls == 1
+    assert factory_calls == 2
     assert first.closed is True
     assert event.index == 4
     assert event.pressed is True
+
+
+async def test_reader_reports_exhausted_recovery_to_event_consumer() -> None:
+    first = FakeTransport(read_results=[OSError("device disappeared")])
+
+    def factory() -> FakeTransport:
+        raise DeviceNotFoundError("USB device is still disconnected")
+
+    device = UlanziD200Device(
+        first, transport_factory=factory, reconnect_poll_interval_s=0, max_reconnect_attempts=2
+    )
+    try:
+        device._start_read_loop()
+        with pytest.raises(TransportReconnectExhaustedError, match="after 2 attempts"):
+            await asyncio.wait_for(anext(device.events()), timeout=0.5)
+    finally:
+        await device.close()
+
+    assert first.closed

@@ -313,7 +313,7 @@ def test_info_window_slot_renders_text_over_background() -> None:
         icon_name = manifest["3_2"]["ViewParam"][0]["Icon"]
         with Image.open(io.BytesIO(zf.read(icon_name))) as icon:
             assert icon.size == INFO_WINDOW_SIZE
-            pixels = list(icon.getdata())
+            pixels = icon.get_flattened_data()
             assert any(pixel != (0, 0, 0, 255) for pixel in pixels)
 
 

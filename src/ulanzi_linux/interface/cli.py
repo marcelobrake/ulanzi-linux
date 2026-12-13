@@ -279,13 +279,26 @@ async def _push_config_async(
     is_flag=True,
     help="Disable YAML hot-reload (watch is on by default).",
 )
-def daemon_command(config_path: str, skip_sync: bool, no_watch: bool) -> None:
+@click.option(
+    "--device-open-attempts",
+    type=click.IntRange(min=1),
+    envvar="ULANZI_DEVICE_OPEN_ATTEMPTS",
+    help="Exit after this many failed opens at startup. By default, wait indefinitely.",
+)
+def daemon_command(
+    config_path: str, skip_sync: bool, no_watch: bool, device_open_attempts: int | None
+) -> None:
     """Run the event-to-action daemon against a YAML config."""
     try:
-        asyncio.run(_daemon_async(config_path, skip_sync, watch=not no_watch))
-    except DeviceNotFoundError as exc:
-        _bail(str(exc))
-    except DeviceOpenError as exc:
+        asyncio.run(
+            _daemon_async(
+                config_path,
+                skip_sync,
+                watch=not no_watch,
+                device_open_attempts=device_open_attempts,
+            )
+        )
+    except (DeviceNotFoundError, DeviceOpenError) as exc:
         _bail(str(exc))
     except TransportReconnectExhaustedError as exc:
         # Exit non-zero on purpose: the systemd user unit restarts on failure,
@@ -294,7 +307,7 @@ def daemon_command(config_path: str, skip_sync: bool, no_watch: bool) -> None:
 
 
 async def _daemon_async(
-    config_path: str, skip_sync: bool, *, watch: bool
+    config_path: str, skip_sync: bool, *, watch: bool, device_open_attempts: int | None = None
 ) -> None:
     cfg = load_deck_config(config_path)
     stop = asyncio.Event()
@@ -303,12 +316,8 @@ async def _daemon_async(
         with suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
 
-    # Retry opening the device instead of crashing when the device is found
-    # but its hidraw node is not yet accessible (e.g. udev rule just applied,
-    # plugdev group membership not yet visible in the running session).
-    # This mirrors _recover_transport's behaviour for reconnects so the
-    # daemon never needs a manual restart just because it raced with udev.
     attempt = 0
+    last_error: tuple[type[Exception], str] | None = None
     while not stop.is_set():
         attempt += 1
         try:
@@ -333,22 +342,23 @@ async def _daemon_async(
                 )
                 await daemon.run(stop_event=stop, watcher=watcher)
             break
-        except DeviceNotFoundError as exc:
-            logger.info(
-                "daemon_device_not_found_retrying",
-                attempt=attempt,
-                error=str(exc),
-                retry_in_s=_DEVICE_OPEN_RETRY_INTERVAL_S,
-            )
-            with suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=_DEVICE_OPEN_RETRY_INTERVAL_S)
-        except DeviceOpenError as exc:
-            logger.warning(
-                "daemon_device_open_failed_retrying",
-                attempt=attempt,
-                error=str(exc),
-                retry_in_s=_DEVICE_OPEN_RETRY_INTERVAL_S,
-            )
+        except (DeviceNotFoundError, DeviceOpenError) as exc:
+            if device_open_attempts is not None and attempt >= device_open_attempts:
+                # A fresh process can enumerate devices a stale HID context missed.
+                logger.error("daemon_device_open_exhausted", attempts=attempt, error=str(exc))
+                raise
+            error = (type(exc), str(exc))
+            if error != last_error:
+                if isinstance(exc, DeviceNotFoundError):
+                    log_retry = logger.info
+                    event = "daemon_device_not_found_retrying"
+                else:
+                    log_retry = logger.warning
+                    event = "daemon_device_open_failed_retrying"
+                log_retry(
+                    event, attempt=attempt, error=str(exc), retry_in_s=_DEVICE_OPEN_RETRY_INTERVAL_S
+                )
+                last_error = error
             with suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=_DEVICE_OPEN_RETRY_INTERVAL_S)
 

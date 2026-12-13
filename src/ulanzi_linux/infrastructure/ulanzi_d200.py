@@ -111,7 +111,7 @@ class UlanziD200Device(DeckDevice):
         self._reconnect_poll_interval_s = reconnect_poll_interval_s
         self._max_reconnect_attempts = max_reconnect_attempts
         self._spec = D200_SPEC
-        self._event_queue: asyncio.Queue[ButtonEvent | DeviceInfoEvent] = (
+        self._event_queue: asyncio.Queue[ButtonEvent | DeviceInfoEvent | Exception] = (
             asyncio.Queue(maxsize=256)
         )
         self._read_task: asyncio.Task[None] | None = None
@@ -431,10 +431,10 @@ class UlanziD200Device(DeckDevice):
             logger.info("read_loop_cancelled")
             raise
         except Exception as exc:
-            # Surface unexpected errors but keep the coroutine from crashing
-            # the whole event loop.
+            # Wake listeners waiting for events so the daemon can exit and
+            # systemd can restart it if in-process recovery was exhausted.
             logger.error("read_loop_error", error=str(exc), exc_info=True)
-            raise
+            self._enqueue(exc)
 
     def _dispatch_incoming(self, raw: bytes) -> None:
         try:
@@ -472,7 +472,7 @@ class UlanziD200Device(DeckDevice):
         self._enqueue(event)
         logger.info("device_info", info=info_str)
 
-    def _enqueue(self, event: ButtonEvent | DeviceInfoEvent) -> None:
+    def _enqueue(self, event: ButtonEvent | DeviceInfoEvent | Exception) -> None:
         try:
             self._event_queue.put_nowait(event)
         except asyncio.QueueFull:
@@ -529,6 +529,10 @@ class UlanziD200Device(DeckDevice):
                 try:
                     reopened_transport = self._transport_factory()
                     await self._restore_state(reopened_transport)
+                except asyncio.CancelledError:
+                    if reopened_transport is not None:
+                        await reopened_transport.close()
+                    raise
                 except (DeviceNotFoundError, DeviceOpenError) as exc:
                     if reopened_transport is not None:
                         await reopened_transport.close()
@@ -726,6 +730,8 @@ class UlanziD200Device(DeckDevice):
     ) -> AsyncIterator[ButtonEvent | DeviceInfoEvent]:
         while not self._closed:
             event = await self._event_queue.get()
+            if isinstance(event, Exception):
+                raise event
             yield event
 
 

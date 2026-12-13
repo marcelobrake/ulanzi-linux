@@ -7,14 +7,16 @@ so the rest of the codebase can use ``asyncio`` naturally.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
-from typing import Any, Protocol
+from threading import Lock
+from typing import Any, Protocol, TypeVar
 
 import hid  # type: ignore[import-untyped]
 import structlog
 
 logger = structlog.get_logger(__name__)
+_Result = TypeVar("_Result")
 
 
 class HidTransport(Protocol):
@@ -35,7 +37,12 @@ class HidApiTransport:
 
     def __init__(self, device: Any) -> None:
         self._device = device
-        self._lock = asyncio.Lock()
+        # Cancelling an await does not stop native I/O in the worker thread.
+        self._lock = Lock()
+
+    def _call(self, operation: Callable[..., _Result], *args: object) -> _Result:
+        with self._lock:
+            return operation(*args)
 
     @classmethod
     def open(cls, vendor_id: int, product_id: int) -> HidApiTransport:
@@ -101,23 +108,21 @@ class HidApiTransport:
     async def read(self, length: int) -> bytes | None:
         """Perform a non-blocking HID read. Returns ``None`` if no data."""
         # hid.device.read returns an empty list when non-blocking and no data
-        loop = asyncio.get_running_loop()
-        raw = await loop.run_in_executor(None, self._device.read, length)
+        raw = await asyncio.to_thread(self._call, self._device.read, length)
         if not raw:
             return None
         return bytes(raw)
 
     async def write(self, packet: bytes) -> None:
         """Write a single HID output packet, serialized across callers."""
-        async with self._lock:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, self._device.write, packet)
+        written = await asyncio.to_thread(self._call, self._device.write, packet)
+        if written != len(packet):
+            raise OSError(f"HID write returned {written}; expected {len(packet)} bytes")
 
     async def close(self) -> None:
         """Close the underlying device. Safe to call multiple times."""
         try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, self._device.close)
+            await asyncio.to_thread(self._call, self._device.close)
             logger.info("hid_device_closed")
         except Exception as exc:
             logger.warning("hid_close_failed", error=str(exc))

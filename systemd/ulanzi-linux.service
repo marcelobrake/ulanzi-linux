@@ -58,16 +58,14 @@ ExecStart=%h/.local/bin/ulanzi-linux --json-logs daemon %h/.config/ulanzi/deck.y
 # Unbuffered stdout guarantees log lines hit the journal immediately
 # instead of sitting in a 4 KiB Python buffer — critical when debugging
 # a misbehaving deck over SSH.
-Environment=PYTHONUNBUFFERED=1
+#
+# If HID enumeration stays empty, give the next process a clean HID context.
+# Seven attempts are spaced five seconds apart, followed by RestartSec.
+Environment=PYTHONUNBUFFERED=1 ULANZI_DEVICE_OPEN_ATTEMPTS=7
 
 # Restart policy:
-#   * on-failure  — crash or non-zero exit triggers a restart.
-#   * RestartSec  — back-off so a permanent failure (missing device, bad
-#                   YAML) doesn't hammer the system at 100 % CPU.
-
-
-
-
+#   * on-failure  — crash or exhausted HID startup attempts trigger a restart.
+#   * RestartSec  — back off before starting a new process.
 Restart=on-failure
 RestartSec=5
 

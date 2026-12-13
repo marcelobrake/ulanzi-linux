@@ -7,6 +7,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] — 2026-12-13
+
+### Fixed
+
+- Detect failed or incomplete HID writes after USB disconnect and reopen the
+  deck before reporting successful state restoration.
+- Surface failed HID reader recovery to the daemon so systemd can restart it
+  when the device cannot reopen in the running process.
+
+## [0.12.1] — 2026-12-13
+
+### Fixed
+
+- The systemd user service now starts a fresh daemon process when opening the D200
+  repeatedly fails at startup. The daemon logs changes in the startup error
+  instead of repeating the same message every five seconds.
+
+### Changed
+
+- Updated build, runtime, development and optional dependencies for Python 3.11+.
+- Re-run `./systemd/install.sh` after upgrading to apply the new startup policy.
+
 ## [0.12.0] — 2026-08-18
 
 ### Added

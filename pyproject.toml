@@ -1,20 +1,20 @@
 [build-system]
-requires = ["setuptools>=70", "wheel"]
+requires = ["setuptools>=84.2.1", "wheel>=0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ulanzi-linux"
-version = "0.12.0"
+version = "0.12.2"
 description = "Unofficial Linux client for the Ulanzi Stream Controller D200 — reverse engineered"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Marcelo Brake", email = "marcelo@marcelobrake.eti.br" }]
 keywords = ["ulanzi", "streamdeck", "stream-deck", "d200", "linux", "hid"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -23,43 +23,44 @@ classifiers = [
 ]
 
 dependencies = [
-    "hidapi>=0.14.0",
+    "hidapi>=0.16.0",
     "construct>=2.10.70",
-    "Pillow>=11.0.0",
-    "structlog>=24.4.0",
-    "click>=8.1.0",
-    "rich>=13.9.0",
-    "PyYAML>=6.0.2",
+    "Pillow>=13.0.0",
+    "structlog>=26.1.0",
+    "click>=8.5.1",
+    "rich>=15.0.0",
+    "PyYAML>=6.0.4",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.3.0",
-    "pytest-asyncio>=0.24.0",
-    "pytest-cov>=6.0.0",
-    "ruff>=0.7.0",
-    "mypy>=1.13.0",
-    "pre-commit>=4.0.0",
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
 ]
 telemetry = [
-    "opentelemetry-api>=1.28.0",
-    "opentelemetry-sdk>=1.28.0",
-    "opentelemetry-exporter-otlp>=1.28.0",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-exporter-otlp>=1.46.1",
 ]
 web = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.32.0",
-    "python-multipart>=0.0.18",
+    "fastapi>=0.168.0",
+    "uvicorn[standard]>=0.56.0",
+    "python-multipart>=0.0.34",
     "fontawesomefree==6.6.0",
     "emoji-data-python>=1.6.0",
 ]
 desktop = [
-    "fastapi>=0.115.0",
-    "uvicorn[standard]>=0.32.0",
-    "python-multipart>=0.0.18",
+    "fastapi>=0.168.0",
+    "uvicorn[standard]>=0.56.0",
+    "python-multipart>=0.0.34",
     "fontawesomefree==6.6.0",
     "emoji-data-python>=1.6.0",
-    "pywebview==5.3.2",
+    "pywebview==6.2.1",
     "QtPy==2.4.3; sys_platform == 'linux'",
     "PyQt5==5.15.11; sys_platform == 'linux'",
     "PyQtWebEngine==5.15.7; sys_platform == 'linux'",
@@ -90,6 +91,7 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "fixture-scope"
 addopts = "-v --strict-markers --tb=short"
 
 [tool.ruff]

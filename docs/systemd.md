@@ -100,8 +100,20 @@ session-agent running — socket='/run/user/1000/ulanzi-linux-session-agent.sock
 
 If the deck power-cycles while the unit is already running, the daemon now
 waits for the HID node to come back, reconnects automatically, and reapplies
-the last known layout / brightness / small-window state without needing a
-manual `systemctl --user restart`.
+the last known layout / brightness / small-window state when it can recover
+in process. If recovery requires a fresh process, systemd restarts the daemon
+and it reapplies the startup layout from the YAML.
+
+To verify USB recovery, follow the journal while unplugging and reconnecting
+the D200. Look for `transport_reconnected` when the existing process recovers,
+or a new `hid_device_opened` followed by `layout_synced` after a service restart.
+
+The service tries to open the D200 up to seven times, five seconds apart.
+If all attempts fail, it logs `daemon_device_open_exhausted` and exits.
+Systemd waits five seconds and starts a fresh process, so a USB reconnect can
+recover even if the old process no longer sees the deck. The manual
+`ulanzi-linux daemon ~/.config/ulanzi/deck.yaml` command waits indefinitely
+by default.
 
 ## 4. Common operations
 
@@ -140,8 +152,21 @@ journalctl --user -u ulanzi-linux.service -n 100 --no-pager
 ```
 
 Usual suspects: malformed YAML (parse error logs the path and the pyyaml
-message), missing icon file referenced by a button, or the device being
-unplugged while the daemon was starting.
+message) or a missing icon file referenced by a button. The shipped startup
+retry window lets the service keep waiting through a USB disconnect without
+hitting that restart limit.
+
+**`devices` finds the deck while the service keeps reporting it missing**.
+Check the executable and retry policy loaded by systemd:
+
+```bash
+systemctl --user cat ulanzi-linux.service
+ulanzi-linux devices
+```
+
+After upgrading the package, run `./systemd/install.sh` from the environment
+that provides the updated executable. It reloads and restarts the service
+with the new HID startup policy.
 
 **No restart on YAML save** — confirm the watcher is on:
 `journalctl --user -u ulanzi-linux.service | grep daemon_started` and

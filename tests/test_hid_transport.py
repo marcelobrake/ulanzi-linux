@@ -12,8 +12,11 @@ from ulanzi_linux.infrastructure.hid_transport import (
 
 
 class FakeHandle:
-    def __init__(self, *, open_error: OSError | None = None) -> None:
+    def __init__(
+        self, *, open_error: OSError | None = None, write_result: int | None = None
+    ) -> None:
         self.open_error = open_error
+        self.write_result = write_result
         self.opened_paths: list[bytes] = []
         self.nonblocking_values: list[bool] = []
         self.closed = False
@@ -32,6 +35,21 @@ class FakeHandle:
 
     def close(self) -> None:
         self.closed = True
+
+    def write(self, packet: bytes) -> int:
+        return len(packet) if self.write_result is None else self.write_result
+
+
+@pytest.mark.parametrize("result", [-1, 0, 2])
+async def test_write_raises_when_hidapi_does_not_send_full_report(result: int) -> None:
+    transport = HidApiTransport(FakeHandle(write_result=result))
+
+    with pytest.raises(OSError, match=f"HID write returned {result}"):
+        await transport.write(b"abc")
+
+
+async def test_write_accepts_a_full_report() -> None:
+    await HidApiTransport(FakeHandle()).write(b"abc")
 
 
 def test_open_tries_matching_paths_until_one_succeeds(
