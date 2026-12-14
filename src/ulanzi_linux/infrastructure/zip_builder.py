@@ -339,57 +339,46 @@ def _render_info_window_text(cfg: ButtonConfig) -> bytes:
     return buf.getvalue()
 
 
+def _render_image_icon(
+    img: Image.Image,
+    canvas_size: tuple[int, int],
+    background_color: str,
+    *,
+    padding: int = 0,
+) -> bytes:
+    width, height = canvas_size
+    target_size = (width - 2 * padding, height - 2 * padding)
+    if img.mode == "RGB" and "transparency" not in img.info:
+        if img.format == "JPEG":
+            # Have the JPEG decoder produce a smaller image in the first place.
+            img.draft("RGB", target_size)
+        fitted = ImageOps.contain(img, target_size, Image.Resampling.LANCZOS).convert("RGBA")
+    else:
+        # Preserve palette transparency and resize translucent pixels with alpha.
+        source = img if img.mode == "RGBA" else img.convert("RGBA")
+        fitted = ImageOps.contain(source, target_size, Image.Resampling.LANCZOS)
+    tile = Image.new("RGBA", canvas_size, _hex_to_rgba(background_color))
+    origin = ((width - fitted.width) // 2, (height - fitted.height) // 2)
+    tile.alpha_composite(fitted, origin)
+    buf = io.BytesIO()
+    tile.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _normalize_icon(cfg: ButtonConfig) -> bytes:
-    """Load and resize a PNG — or render a black tile if absent."""
+    """Load and resize an image, or render a fallback tile."""
+    info_window = int(cfg.index) == _INFO_WINDOW_INDEX
+    canvas_size = INFO_WINDOW_SIZE if info_window else ICON_SIZE
+    background_color = cfg.text_style.background_color
     if cfg.icon_data is not None:
         with Image.open(io.BytesIO(cfg.icon_data)) as img:
-            img = img.convert("RGBA")
-            target_size = INFO_WINDOW_SIZE if int(cfg.index) == _INFO_WINDOW_INDEX else ICON_SIZE
-            fitted = ImageOps.contain(
-                img,
-                target_size,
-                Image.Resampling.LANCZOS,
-            )
-            tile = Image.new(
-                "RGBA",
-                target_size,
-                _hex_to_rgba(cfg.text_style.background_color),
-            )
-            origin = (
-                (target_size[0] - fitted.width) // 2,
-                (target_size[1] - fitted.height) // 2,
-            )
-            tile.alpha_composite(fitted, origin)
-            buf = io.BytesIO()
-            tile.save(buf, format="PNG")
-            return buf.getvalue()
+            return _render_image_icon(img, canvas_size, background_color)
     path = _real_icon_path(cfg)
-    if int(cfg.index) == _INFO_WINDOW_INDEX:
-        if path is None:
+    if path is None:
+        if info_window:
             if cfg.label:
                 return _render_info_window_text(cfg)
-            return _render_info_window_background(cfg.text_style.background_color)
-        with Image.open(path) as img:
-            img = img.convert("RGBA")
-            fitted = ImageOps.contain(
-                img,
-                INFO_WINDOW_SIZE,
-                Image.Resampling.LANCZOS,
-            )
-            tile = Image.new(
-                "RGBA",
-                INFO_WINDOW_SIZE,
-                _hex_to_rgba(cfg.text_style.background_color),
-            )
-            origin = (
-                (INFO_WINDOW_SIZE[0] - fitted.width) // 2,
-                (INFO_WINDOW_SIZE[1] - fitted.height) // 2,
-            )
-            tile.alpha_composite(fitted, origin)
-            buf = io.BytesIO()
-            tile.save(buf, format="PNG")
-            return buf.getvalue()
-    if path is None:
+            return _render_info_window_background(background_color)
         if cfg.label:
             if cfg.icon_path is not None:
                 logger.warning(
@@ -401,24 +390,9 @@ def _normalize_icon(cfg: ButtonConfig) -> bytes:
         return _blank_icon()
 
     with Image.open(path) as img:
-        img = img.convert("RGBA")
-        fitted = ImageOps.contain(
-            img,
-            (
-                ICON_SIZE[0] - (_REAL_ICON_PADDING * 2),
-                ICON_SIZE[1] - (_REAL_ICON_PADDING * 2),
-            ),
-            Image.Resampling.LANCZOS,
+        return _render_image_icon(
+            img, canvas_size, background_color, padding=0 if info_window else _REAL_ICON_PADDING
         )
-        tile = Image.new("RGBA", ICON_SIZE, _hex_to_rgba(cfg.text_style.background_color))
-        origin = (
-            (ICON_SIZE[0] - fitted.width) // 2,
-            (ICON_SIZE[1] - fitted.height) // 2,
-        )
-        tile.alpha_composite(fitted, origin)
-        buf = io.BytesIO()
-        tile.save(buf, format="PNG")
-        return buf.getvalue()
 
 
 def _has_real_icon(cfg: ButtonConfig) -> bool:
@@ -578,7 +552,8 @@ def build_buttons_zip(
         if not _needs_icon_asset(cfg):
             continue
         archive_name = _archive_icon_name(cfg)
-        icons.setdefault(archive_name, _normalize_icon(cfg))
+        if archive_name not in icons:
+            icons[archive_name] = _normalize_icon(cfg)
     manifest = _build_manifest(configs_list)
 
     padding_len = 0

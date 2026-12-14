@@ -34,6 +34,7 @@ from ulanzi_linux.domain.button_config import (
     PredefinedCommandAction,
     ShellAction,
     ShortcutAction,
+    SmallWindowConfig,
     SwitchPageAction,
     TextStyle,
     UrlAction,
@@ -112,7 +113,7 @@ def _small_window_clock_button(*, background_color: str, time_str: str) -> Butto
 def _small_window_metrics_button(
     *,
     background_color: str,
-    metric_lines: list[str],
+    metric_lines: tuple[str, ...],
 ) -> ButtonConfig:
     return ButtonConfig(
         index=INFO_WINDOW_INDEX,
@@ -152,6 +153,7 @@ class DeckDaemon:
             metrics_reader or ProcSystemMetrics()
         )
         self._current_page: str = config.default_page
+        self._displayed_custom_content: str | tuple[str, ...] | None = None
         # Guards reload_config / switch_to against racing the event loop
         # uploading a stale layout mid-swap.
         self._state_lock = asyncio.Lock()
@@ -326,6 +328,7 @@ class DeckDaemon:
     # ------------------------------------------------------------------ #
 
     async def _push_page(self, page_name: str) -> None:
+        self._displayed_custom_content = None
         buttons = self._config.buttons_for(page_name)
         visible_buttons = tuple(
             button
@@ -375,12 +378,24 @@ class DeckDaemon:
         return lines
 
     async def _push_custom_small_window(
-        self, sw_cfg: object, button: ButtonConfig
+        self, sw_cfg: SmallWindowConfig, content: str | tuple[str, ...]
     ) -> None:
         async with self._state_lock:
             if sw_cfg is not self._config.small_window:
                 return
+            if content == self._displayed_custom_content:
+                await self._service._device.keep_alive()
+                return
+            if isinstance(content, str):
+                button = _small_window_clock_button(
+                    background_color=sw_cfg.background_color, time_str=content
+                )
+            else:
+                button = _small_window_metrics_button(
+                    background_color=sw_cfg.background_color, metric_lines=content
+                )
             await self._service._device.set_buttons((button,), partial=True)
+            self._displayed_custom_content = content
 
     async def _status_loop(self, stop_event: asyncio.Event) -> None:
         logger.info("status_loop_started")
@@ -456,21 +471,11 @@ class DeckDaemon:
                                             self._metrics_reader.read_metric_value(metric)
                                     metrics_primed = True
                                 await self._push_custom_small_window(
-                                    sw_cfg,
-                                    _small_window_metrics_button(
-                                        background_color=sw_cfg.background_color,
-                                        metric_lines=self._custom_metric_lines(sw_cfg),
-                                    ),
+                                    sw_cfg, tuple(self._custom_metric_lines(sw_cfg))
                                 )
                             else:
                                 await self._push_custom_small_window(
-                                    sw_cfg,
-                                    _small_window_clock_button(
-                                        background_color=sw_cfg.background_color,
-                                        time_str=self._metrics_reader.format_time(
-                                            "%H:%M:%S"
-                                        ),
-                                    ),
+                                    sw_cfg, self._metrics_reader.format_time("%H:%M:%S")
                                 )
                         else:
                             if active_mode != desired_mode:

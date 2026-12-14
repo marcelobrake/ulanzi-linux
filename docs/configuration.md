@@ -67,7 +67,10 @@ its Linux-rendered custom mode instead of the firmware-native small-window
 layouts. In that mode both the clock page and the stats page are drawn on
 the host and uploaded as the wide strip while the device stays pinned to
 `BACKGROUND`; this avoids firmware builds that resurrect stale
-`CPU/RAM/GPU` overlays underneath custom content.
+`CPU/RAM/GPU` overlays underneath custom content. The daemon samples the
+configured values on every tick. It uploads a new image when the displayed
+content changes or the layout is reapplied, and sends a lightweight
+heartbeat on ticks with unchanged content.
 
 | Field | Type | Default | Constraints |
 | --- | --- | --- | --- |

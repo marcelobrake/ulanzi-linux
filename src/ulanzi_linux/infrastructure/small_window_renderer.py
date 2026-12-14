@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 import math
+from collections.abc import Sequence
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -32,6 +34,7 @@ def _hex_to_rgba(value: str) -> tuple[int, int, int, int]:
     )
 
 
+@lru_cache(maxsize=24)
 def _load_font(
     candidates: tuple[str, ...],
     *,
@@ -135,7 +138,7 @@ def render_small_window_clock_png(
 def render_small_window_metrics_png(
     *,
     background_color: str,
-    metric_lines: list[str],
+    metric_lines: Sequence[str],
 ) -> bytes:
     img = Image.new("RGBA", INFO_WINDOW_SIZE, _hex_to_rgba(background_color))
     draw = ImageDraw.Draw(img)

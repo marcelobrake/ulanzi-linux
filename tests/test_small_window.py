@@ -517,12 +517,32 @@ async def test_small_window_custom_metrics_render_as_partial_info_window() -> No
     assert SmallWindowMode.STATS not in fake.small_window_modes
     assert fake.small_window_data_calls == []
     assert metrics.read_metric_value("battery") == "82%"
-    assert any(
-        upload
-        and upload[0].index == 13
-        and upload[0].icon_data is not None
+    assert sum(
+        1
         for upload in fake.button_uploads
-    )
+        if upload[0].index == 13 and upload[0].icon_data is not None
+    ) == 1
+    assert fake.keep_alive_calls >= 1
+
+
+async def test_custom_small_window_refreshes_after_layout_sync_and_content_change() -> None:
+    fake = RecordingFakeDeck()
+    cfg = _cfg_with_small_window(enabled=True, metrics_items=("memory",))
+    daemon = DeckDaemon(DeckService(fake), cfg, metrics_reader=FakeMetrics())
+
+    await daemon._push_custom_small_window(cfg.small_window, ("MEM  42%",))
+    await daemon._push_custom_small_window(cfg.small_window, ("MEM  42%",))
+    await daemon.sync_layout()
+    await daemon._push_custom_small_window(cfg.small_window, ("MEM  42%",))
+    await daemon._push_custom_small_window(cfg.small_window, ("MEM  43%",))
+
+    frames = [
+        upload[0].icon_data for upload in fake.button_uploads if upload[0].icon_data is not None
+    ]
+    assert len(frames) == 3
+    assert frames[0] == frames[1]
+    assert frames[1] != frames[2]
+    assert fake.keep_alive_calls == 1
 
 
 @pytest.mark.asyncio

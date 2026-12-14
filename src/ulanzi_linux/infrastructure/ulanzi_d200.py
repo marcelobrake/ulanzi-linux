@@ -53,6 +53,8 @@ logger = structlog.get_logger(__name__)
 
 TransportFactory: TypeAlias = Callable[[], HidTransport]
 
+# Back off after an empty non-blocking read. Drain queued reports without delay.
+_IDLE_READ_INTERVAL_S = 0.02
 DEFAULT_RECONNECT_POLL_INTERVAL_S: float = 1.0
 
 # Give up rather than poll forever. python-hidapi exposes no way to reset the
@@ -266,7 +268,7 @@ class UlanziD200Device(DeckDevice):
             time_str=time_str,
         )
         await self._send(OutgoingCommand.SET_SMALL_WINDOW_DATA, payload)
-        logger.info(
+        logger.debug(
             "small_window_data_set",
             mode=active_mode.name,
             mode_value=int(active_mode),
@@ -420,8 +422,7 @@ class UlanziD200Device(DeckDevice):
                     )
                     continue
                 if raw is None:
-                    # Non-blocking read returned nothing — yield and retry.
-                    await asyncio.sleep(0.001)
+                    await asyncio.sleep(_IDLE_READ_INTERVAL_S)
                     continue
                 if len(raw) < 8:
                     logger.warning("short_packet_ignored", size=len(raw))

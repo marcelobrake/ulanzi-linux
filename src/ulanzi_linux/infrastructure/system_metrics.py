@@ -138,8 +138,9 @@ class ProcSystemMetrics:
         Returns ``(total_jiffies, idle_jiffies)`` or ``None`` on error.
         """
         try:
-            first_line = self.proc_stat.read_text().splitlines()[0]
-        except (OSError, IndexError) as exc:
+            with self.proc_stat.open(encoding="utf-8") as stat:
+                first_line = stat.readline()
+        except OSError as exc:
             logger.warning("proc_stat_read_failed", error=str(exc))
             return None
         fields = first_line.split()
@@ -166,13 +167,14 @@ class ProcSystemMetrics:
         mem_total = 0
         mem_available = 0
         try:
-            for line in self.proc_meminfo.read_text().splitlines():
-                if line.startswith("MemTotal:"):
-                    mem_total = int(line.split()[1])
-                elif line.startswith("MemAvailable:"):
-                    mem_available = int(line.split()[1])
-                if mem_total and mem_available:
-                    break
+            with self.proc_meminfo.open(encoding="utf-8") as meminfo:
+                for line in meminfo:
+                    if line.startswith("MemTotal:"):
+                        mem_total = int(line.split()[1])
+                    elif line.startswith("MemAvailable:"):
+                        mem_available = int(line.split()[1])
+                    if mem_total and mem_available:
+                        break
         except (OSError, ValueError, IndexError) as exc:
             logger.warning("proc_meminfo_read_failed", error=str(exc))
             return 0
